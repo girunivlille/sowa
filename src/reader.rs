@@ -139,6 +139,7 @@ impl FastxReader {
         Ok(true)
     }
 
+    #[allow(dead_code)]
     pub fn get_filetype(&self) -> FastxType {
         self.filetype.clone()
     }
