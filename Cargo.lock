@@ -610,7 +610,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "sort_reads"
+name = "sowa"
 version = "0.1.0"
 dependencies = [
  "aho-corasick",
