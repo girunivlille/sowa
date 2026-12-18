@@ -1,4 +1,5 @@
 use std::collections::{HashMap};
+use std::fs;
 use std::fs::File;
 use std::io::{BufWriter, Write};
 use std::path::Path;
@@ -18,9 +19,17 @@ struct Args {
     #[arg(long)]
     reads_in: String,
 
+    /// R2 reads file to be sorted (FASTA or FASTQ)
+    #[arg(long)]
+    r2: Option<String>,
+
     /// Sorted output file
     #[arg(long)]
     reads_out: String,
+
+    /// Sorted R2 
+    #[arg(long)]
+    out2: Option<PathBuf>,
 
     /// k-mer size (default = 21)
     #[arg(long, default_value_t = 21)]
@@ -63,6 +72,19 @@ fn main() -> std::io::Result<()> {
     let reads_out = &args.reads_out;
     let k = args.k;
     let mean_nb_kmers_per_read = args.mean_nb_kmers_per_read;
+
+    let r2_reads: String = args.r2.as_ref().map(|filename| filename.to_string().to_owned()).unwrap_or_default();
+
+    let mut r2_out: Option<BufWriter<File>> = 
+    match args.out2.as_ref() {
+        Some(filename) => Some(BufWriter::new(File::create(filename)?)),
+        None => None,
+    };
+
+    if r2_reads != "" && r2_out.is_none() {
+        eprintln!("You need to specify the output file for R2");
+        std::process::exit(1);
+    }
 
     let mut out_stats_nb_kmers: Option<BufWriter<File>> = 
     match args.nb_kmers_stats.as_ref() {
@@ -365,6 +387,29 @@ fn main() -> std::io::Result<()> {
 
     eprintln!("Step 4 : Write reads");
 
+    let mut r2_positions: Vec<u64> = Vec::new();
+    if r2_reads==""{
+        let path = Path::new("tmp.txt");
+        let _file = File::create(path);
+    }
+    let mut r2_reader = if r2_reads=="" {reader::FastxReader::new(Path::new("tmp.txt"))} else {reader::FastxReader::new(Path::new(&r2_reads))};
+
+    match fs::remove_file(Path::new("tmp.txt")) {
+        Ok(()) => println!("Deleted temporary file"),
+        Err(e) => println!("Error while deleting temporary file {}", e),
+    }
+
+    let mut reader2_position = Some(0);
+
+    if r2_reads != ""{
+        while r2_reader.read_sequence(reader2_position, &mut record).expect("Error reading file") {
+            reader2_position = None;
+            let position = record.position;
+            r2_positions.push(position);
+        }
+    }
+    
+
     let mut nb_in_buckets = 0usize;
     let mut nb_in_solo_buckets = 0usize;
     let mut nb_out_buckets = 0usize;
@@ -396,6 +441,11 @@ fn main() -> std::io::Result<()> {
                     reads_reader.read_sequence(Some(reads_positions[read_id]), &mut record).expect("Error reading file");
                     writer::write_sequence(&mut out_fa, &record, None).expect("Cannot write to output file");
 
+                    if r2_reads != "" && let Some(writer) = r2_out.as_mut(){
+                        r2_reader.read_sequence(Some(r2_positions[read_id]), &mut record).expect("Error reading file");
+                        writer::write_sequence(writer, &record, None).expect("Cannot write to output file");
+                    }
+
                     written_reads[read_id] = true;
                     nb_in_buckets += 1;
                 }
@@ -416,6 +466,11 @@ fn main() -> std::io::Result<()> {
                     reads_reader.read_sequence(Some(reads_positions[read_id]), &mut record).expect("Error reading file");
                     writer::write_sequence(&mut out_fa, &record, None).expect("Cannot write to output file");
 
+                    if r2_reads != "" && let Some(writer) = r2_out.as_mut(){
+                        r2_reader.read_sequence(Some(r2_positions[read_id]), &mut record).expect("Error reading file");
+                        writer::write_sequence(writer, &record, None).expect("Cannot write to output file");
+                    }
+
                     written_reads[read_id] = true;
                     nb_in_solo_buckets += 1;
                 }
@@ -427,6 +482,11 @@ fn main() -> std::io::Result<()> {
         if !written {
             reads_reader.read_sequence(Some(reads_positions[read_id]), &mut record).expect("Error reading file");
             writer::write_sequence(&mut out_fa, &record, None).expect("Cannot write to output file");
+
+            if r2_reads != "" && let Some(writer) = r2_out.as_mut(){
+                r2_reader.read_sequence(Some(r2_positions[read_id]), &mut record).expect("Error reading file");
+                writer::write_sequence(writer, &record, None).expect("Cannot write to output file");
+            }
 
             nb_out_buckets += 1;
         }
