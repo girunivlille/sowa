@@ -14,3 +14,6 @@ flate2 = "1.1.10"
 xz2 = "0.1.7"
 zstd = "0.14.3"
 clap = { version = "4", features = ["derive"] }
+fastbloom-rs = "0.5.10"
+ahash = "0.8.12"
+bit-vec = "0.10.1"

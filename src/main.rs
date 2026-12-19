@@ -10,8 +10,12 @@ use seq_hash::{KmerHasher, NtHasher};
 mod reader;
 mod writer;
 mod qualities;
+mod bloom;
+mod filter;
 use clap::Parser;
 use std::path::PathBuf;
+
+const MIN_KMER_FOR_FILTERS: usize = 10_000_000;
 
 #[derive(Parser, Debug)]
 struct Args {
@@ -160,6 +164,7 @@ fn main() -> std::io::Result<()> {
     let mut nb_min_abudance = 0usize;
     let mut sum_abundance = 0usize;
     let mut sum_abundance_inf_min = 0usize;
+    let mut abundances = Vec::new();
 
     for (_kmer, count) in &kmer_count{
         sum_abundance += *count;
@@ -171,6 +176,7 @@ fn main() -> std::io::Result<()> {
     let mut nb_inf_min = nb_min_abudance;
     sum_abundance_inf_min += min_abundance*nb_min_abudance;
 
+    abundances.push(nb_min_abudance);
     let mut current_abundance = 0usize;
     loop{
         min_abundance += 1;
@@ -182,7 +188,8 @@ fn main() -> std::io::Result<()> {
         if (current_abundance as f32) < (nb_min_abudance as f32 * 0.75) {
             nb_min_abudance = current_abundance;
             nb_inf_min += current_abundance;
-            sum_abundance_inf_min += min_abundance*current_abundance
+            sum_abundance_inf_min += min_abundance*current_abundance;
+            abundances.push(min_abundance * current_abundance);
         }
         else{
             min_abundance -= 1;
@@ -192,6 +199,13 @@ fn main() -> std::io::Result<()> {
     }
 
     let mut nb_sup_min_ab = kmer_count.len() - nb_inf_min;
+    if nb_sup_min_ab == 0 {
+        // No solid k-mer found, take all of them
+        nb_sup_min_ab = kmer_count.len();
+        sum_abundance_inf_min = 0;
+        min_abundance = 0;
+        abundances.clear();
+    }
     let mean_abundance = (sum_abundance-sum_abundance_inf_min)/(nb_sup_min_ab);
     let nb_kmers = mean_nb_kmers_per_read * nb_reads / mean_abundance;
 
@@ -200,8 +214,19 @@ fn main() -> std::io::Result<()> {
         new_p = 100.0
     }
 
+    let expected_nb_kmers_sampled = ((kmer_count.len() as f32 / (kmers_percentage / 100.0)) * new_p / 100.0) as usize;
     drop(kmer_count);
 
+    let mut use_filters = false;
+    let mut filters: Option<filter::FilterLowAbundances> = None;
+    if expected_nb_kmers_sampled >= MIN_KMER_FOR_FILTERS {
+        use_filters = true;
+        abundances.iter_mut().for_each(|x| *x = ((*x as f32) * new_p / kmers_percentage) as usize);
+        filters = Some(filter::FilterLowAbundances::new(&abundances, expected_nb_kmers_sampled, 0.95));
+        eprintln!("{} filters, {} bits (expected {} nb kmers)", filters.as_mut().unwrap().nb_filters(),
+                  filters.as_mut().unwrap().nb_bits(), expected_nb_kmers_sampled);
+    }    
+    
     /*  End of first pass.
         Second pass : filter k-mers greater than min_abudance using the calculated percentage */
 
@@ -213,6 +238,7 @@ fn main() -> std::io::Result<()> {
 
     nb_sup_min_ab = 0;
     let mut reader_position = Some(0);
+    let default_count = if use_filters { filters.as_mut().unwrap().nb_filters() } else { 0 }; 
 
     while reads_reader.read_sequence(reader_position, &mut record).expect("Error reading file") {
         reader_position = None;
@@ -232,12 +258,14 @@ fn main() -> std::io::Result<()> {
 
             if hashed_kmer < t {
                 let kmer = &sequence[position..position + k];
-                let entry = kmer_count.entry(kmer.to_string()).or_insert(0);
-                let count = *entry + 1;
-                *entry = count;
+                if ! use_filters || filters.as_mut().unwrap().add(&hashed_kmer.to_ne_bytes()) == filters.as_mut().unwrap().nb_filters() {
+                    let entry = kmer_count.entry(kmer.to_string()).or_insert(default_count);
+                    let count = *entry + 1;
+                    *entry = count;
 
-                if count == min_abundance+1 {
-                    nb_sup_min_ab += 1;
+                    if count == min_abundance+1 {
+                        nb_sup_min_ab += 1;
+                    }
                 }
             }
             position += 1;
