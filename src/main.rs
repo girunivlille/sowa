@@ -61,6 +61,10 @@ fn mediane(map: &HashMap<String, usize>) -> usize {
 
     let mid = abundances.len() / 2;
 
+    if abundances.len() == 0 {
+        return 0;
+    }
+
     if abundances.len() % 2 == 0 {
         (abundances[mid - 1] + abundances[mid]) / 2
     } else {
@@ -201,12 +205,15 @@ fn main() -> std::io::Result<()> {
     if nb_sup_min_ab == 0 {
         // No solid k-mer found, take all of them
         nb_sup_min_ab = kmer_count.len();
+        if nb_sup_min_ab == 0 {
+            nb_sup_min_ab = 1;
+        }
         sum_abundance_inf_min = 0;
         min_abundance = 0;
         abundances.clear();
     }
     let mean_abundance = (sum_abundance-sum_abundance_inf_min)/(nb_sup_min_ab);
-    let nb_kmers = mean_nb_kmers_per_read * nb_reads / mean_abundance;
+    let nb_kmers = if mean_abundance > 0 {mean_nb_kmers_per_read * nb_reads / mean_abundance} else {1};
 
     let mut new_p = ((nb_kmers as f32)*kmers_percentage)/(nb_sup_min_ab as f32);
     if new_p > 100.0 {
