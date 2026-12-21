@@ -301,6 +301,9 @@ fn main() -> std::io::Result<()> {
     if let Some(writer) = out_stats_nb_kmers.as_mut(){
         writeln!(writer, "total_kmers_counted\tmin_abundance\tnb_inf_min_abundance\tnb_sup_min_abundance\tnb_selected_kmers\tmean_abundance\tmedian_abundance").unwrap();
         write!(writer, "{}\t{}\t{}\t{}\t", kmer_count.len(), min_abundance, kmer_count.len()-nb_sup_min_ab, nb_sup_min_ab).unwrap();
+        if nb_sup_min_ab == 0 {
+            nb_sup_min_ab = 1;
+        }
         writeln!(writer, "{}\t{}\t{}", good_reads.len(), sum_abundances/nb_sup_min_ab, mediane(&kmer_count)).unwrap();
     }
 
